@@ -2,6 +2,7 @@
  * BreathSession Page - Active guided breathing session
  * Design: Full-screen immersive experience with the breath orb
  * Core feature inspired by Spire's "Boost" guided breathing
+ * Now includes camera-based rPPG biofeedback via VitalLens.js
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { useParams, useLocation } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Pause, Play, RotateCcw, Check, Volume2, VolumeX } from "lucide-react";
 import BreathOrb from "@/components/BreathOrb";
+import CameraBiofeedback from "@/components/CameraBiofeedback";
 import { PROTOCOLS, saveSession, formatDuration, type BreathProtocol } from "@/lib/breathwork";
 import { nanoid } from "nanoid";
 import { toast } from "sonner";
@@ -152,16 +154,13 @@ export default function BreathSession() {
       setPhaseTimeLeft((prev) => {
         const next = prev - 0.1;
         if (next <= 0) {
-          // Transition to next phase
           const nextPhase = getNextPhase(phase, protocol);
           setPhase(nextPhase.phase);
 
-          // Count cycles
           if (nextPhase.phase === "inhale" && phase !== "idle") {
             setCompletedCycles((c) => c + 1);
           }
 
-          // Audio cue
           if (nextPhase.phase === "inhale") playTone(523, 0.2);
           else if (nextPhase.phase === "exhale") playTone(392, 0.2);
           else if (nextPhase.phase === "hold" || nextPhase.phase === "holdAfterExhale") playTone(440, 0.15);
@@ -224,187 +223,207 @@ export default function BreathSession() {
         </button>
       </div>
 
-      {/* Main content */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4">
-        <AnimatePresence mode="wait">
-          {isComplete ? (
-            <motion.div
-              key="complete"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="text-center"
-            >
-              <div className="w-20 h-20 rounded-full bg-calm/20 flex items-center justify-center mx-auto mb-6">
-                <Check className="w-10 h-10 text-calm" />
-              </div>
-              <h2 className="font-display text-3xl text-foreground mb-2">Session Complete</h2>
-              <p className="text-muted-foreground mb-6">
-                {completedCycles} cycles · {formatDuration(totalElapsed)}
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={resetSession}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-full glass-panel text-foreground hover:border-white/15 transition-all"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  Again
-                </button>
-                <button
-                  onClick={() => navigate("/")}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-calm text-background font-medium hover:brightness-110 transition-all"
-                >
-                  Done
-                </button>
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="session"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="flex flex-col items-center"
-            >
-              {/* Protocol name */}
-              <h2 className="font-display text-2xl text-foreground mb-2">{protocol.name}</h2>
-
-              {/* Timer */}
-              <div className="font-mono text-sm text-muted-foreground mb-8">
-                {isActive ? (
-                  <span>
-                    {formatDuration(totalElapsed)} / {formatDuration(duration * 60)}
-                    <span className="ml-3">·</span>
-                    <span className="ml-3">{completedCycles} cycles</span>
-                  </span>
-                ) : (
-                  <span>{duration} minute session</span>
-                )}
-              </div>
-
-              {/* Breath Orb */}
-              <div className="mb-8">
-                <BreathOrb
-                  phase={phase}
-                  inhaleTime={protocol.inhaleTime}
-                  holdTime={protocol.holdTime}
-                  exhaleTime={protocol.exhaleTime}
-                  holdAfterExhale={protocol.holdAfterExhale}
-                  isActive={isActive && !isPaused}
-                  stateColor={getPhaseColor()}
-                />
-              </div>
-
-              {/* Phase time remaining */}
-              {isActive && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  className="font-mono text-4xl text-foreground/80 mb-8 tabular-nums"
-                >
-                  {Math.ceil(phaseTimeLeft)}
-                </motion.div>
-              )}
-
-              {/* Duration selector (pre-session) */}
-              {!isActive && (
-                <div className="flex items-center gap-2 mb-8">
-                  {[1, 3, 5, 10, 15].map((mins) => (
-                    <button
-                      key={mins}
-                      onClick={() => setDuration(mins)}
-                      className={`px-4 py-2 rounded-full text-sm font-mono transition-all ${
-                        duration === mins
-                          ? "bg-calm/20 text-calm border border-calm/30"
-                          : "glass-panel text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {mins}m
-                    </button>
-                  ))}
+      {/* Main content - responsive layout */}
+      <div className="relative z-10 flex-1 flex flex-col lg:flex-row items-center justify-center px-4 gap-6 lg:gap-12">
+        {/* Left side: Breath Orb and controls */}
+        <div className="flex flex-col items-center">
+          <AnimatePresence mode="wait">
+            {isComplete ? (
+              <motion.div
+                key="complete"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="text-center"
+              >
+                <div className="w-20 h-20 rounded-full bg-calm/20 flex items-center justify-center mx-auto mb-6">
+                  <Check className="w-10 h-10 text-calm" />
                 </div>
-              )}
-
-              {/* Controls */}
-              <div className="flex items-center gap-4">
-                {!isActive ? (
+                <h2 className="font-display text-3xl text-foreground mb-2">Session Complete</h2>
+                <p className="text-muted-foreground mb-6">
+                  {completedCycles} cycles · {formatDuration(totalElapsed)}
+                </p>
+                <div className="flex gap-3">
                   <button
-                    onClick={startSession}
-                    className="flex items-center gap-2 px-8 py-3 rounded-full bg-calm text-background font-medium text-lg hover:brightness-110 transition-all shadow-lg shadow-calm/20"
+                    onClick={resetSession}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-full glass-panel text-foreground hover:border-white/15 transition-all"
                   >
-                    <Play className="w-5 h-5" />
-                    Begin
+                    <RotateCcw className="w-4 h-4" />
+                    Again
                   </button>
-                ) : (
-                  <>
-                    <button
-                      onClick={resetSession}
-                      className="w-12 h-12 rounded-full glass-panel flex items-center justify-center text-muted-foreground hover:text-foreground transition-all"
-                    >
-                      <RotateCcw className="w-5 h-5" />
-                    </button>
-                    <button
-                      onClick={pauseSession}
-                      className="w-16 h-16 rounded-full bg-calm/20 border border-calm/30 flex items-center justify-center text-calm hover:bg-calm/30 transition-all"
-                    >
-                      {isPaused ? <Play className="w-6 h-6" /> : <Pause className="w-6 h-6" />}
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (totalElapsed > 10) completeSession();
-                        else resetSession();
-                      }}
-                      className="w-12 h-12 rounded-full glass-panel flex items-center justify-center text-muted-foreground hover:text-foreground transition-all"
-                    >
-                      <Check className="w-5 h-5" />
-                    </button>
-                  </>
-                )}
-              </div>
+                  <button
+                    onClick={() => navigate("/")}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-calm text-background font-medium hover:brightness-110 transition-all"
+                  >
+                    Done
+                  </button>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="session"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="flex flex-col items-center"
+              >
+                {/* Protocol name */}
+                <h2 className="font-display text-2xl text-foreground mb-2">{protocol.name}</h2>
 
-              {/* Breath pattern guide */}
-              {!isActive && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3 }}
-                  className="mt-8 glass-panel rounded-2xl p-5 max-w-sm text-center"
-                >
-                  <div className="flex items-center justify-center gap-3 mb-3">
-                    <div className="text-center">
-                      <div className="font-mono text-lg text-foreground">{protocol.inhaleTime}s</div>
-                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Inhale</div>
-                    </div>
-                    {protocol.holdTime > 0 && (
-                      <>
-                        <div className="w-4 h-px bg-white/10" />
-                        <div className="text-center">
-                          <div className="font-mono text-lg text-foreground">{protocol.holdTime}s</div>
-                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Hold</div>
-                        </div>
-                      </>
-                    )}
-                    <div className="w-4 h-px bg-white/10" />
-                    <div className="text-center">
-                      <div className="font-mono text-lg text-foreground">{protocol.exhaleTime}s</div>
-                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Exhale</div>
-                    </div>
-                    {protocol.holdAfterExhale > 0 && (
-                      <>
-                        <div className="w-4 h-px bg-white/10" />
-                        <div className="text-center">
-                          <div className="font-mono text-lg text-foreground">{protocol.holdAfterExhale}s</div>
-                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Hold</div>
-                        </div>
-                      </>
-                    )}
+                {/* Timer */}
+                <div className="font-mono text-sm text-muted-foreground mb-6">
+                  {isActive ? (
+                    <span>
+                      {formatDuration(totalElapsed)} / {formatDuration(duration * 60)}
+                      <span className="ml-3">·</span>
+                      <span className="ml-3">{completedCycles} cycles</span>
+                    </span>
+                  ) : (
+                    <span>{duration} minute session</span>
+                  )}
+                </div>
+
+                {/* Breath Orb */}
+                <div className="mb-6">
+                  <BreathOrb
+                    phase={phase}
+                    inhaleTime={protocol.inhaleTime}
+                    holdTime={protocol.holdTime}
+                    exhaleTime={protocol.exhaleTime}
+                    holdAfterExhale={protocol.holdAfterExhale}
+                    isActive={isActive && !isPaused}
+                    stateColor={getPhaseColor()}
+                  />
+                </div>
+
+                {/* Phase time remaining */}
+                {isActive && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="font-mono text-4xl text-foreground/80 mb-6 tabular-nums"
+                  >
+                    {Math.ceil(phaseTimeLeft)}
+                  </motion.div>
+                )}
+
+                {/* Duration selector (pre-session) */}
+                {!isActive && (
+                  <div className="flex items-center gap-2 mb-6">
+                    {[1, 3, 5, 10, 15].map((mins) => (
+                      <button
+                        key={mins}
+                        onClick={() => setDuration(mins)}
+                        className={`px-4 py-2 rounded-full text-sm font-mono transition-all ${
+                          duration === mins
+                            ? "bg-calm/20 text-calm border border-calm/30"
+                            : "glass-panel text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {mins}m
+                      </button>
+                    ))}
                   </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {protocol.scienceBrief}
-                  </p>
-                </motion.div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+                )}
+
+                {/* Controls */}
+                <div className="flex items-center gap-4">
+                  {!isActive ? (
+                    <button
+                      onClick={startSession}
+                      className="flex items-center gap-2 px-8 py-3 rounded-full bg-calm text-background font-medium text-lg hover:brightness-110 transition-all shadow-lg shadow-calm/20"
+                    >
+                      <Play className="w-5 h-5" />
+                      Begin
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        onClick={resetSession}
+                        className="w-12 h-12 rounded-full glass-panel flex items-center justify-center text-muted-foreground hover:text-foreground transition-all"
+                      >
+                        <RotateCcw className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={pauseSession}
+                        className="w-16 h-16 rounded-full bg-calm/20 border border-calm/30 flex items-center justify-center text-calm hover:bg-calm/30 transition-all"
+                      >
+                        {isPaused ? <Play className="w-6 h-6" /> : <Pause className="w-6 h-6" />}
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (totalElapsed > 10) completeSession();
+                          else resetSession();
+                        }}
+                        className="w-12 h-12 rounded-full glass-panel flex items-center justify-center text-muted-foreground hover:text-foreground transition-all"
+                      >
+                        <Check className="w-5 h-5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Breath pattern guide */}
+                {!isActive && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.3 }}
+                    className="mt-6 glass-panel rounded-2xl p-5 max-w-sm text-center"
+                  >
+                    <div className="flex items-center justify-center gap-3 mb-3">
+                      <div className="text-center">
+                        <div className="font-mono text-lg text-foreground">{protocol.inhaleTime}s</div>
+                        <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Inhale</div>
+                      </div>
+                      {protocol.holdTime > 0 && (
+                        <>
+                          <div className="w-4 h-px bg-white/10" />
+                          <div className="text-center">
+                            <div className="font-mono text-lg text-foreground">{protocol.holdTime}s</div>
+                            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Hold</div>
+                          </div>
+                        </>
+                      )}
+                      <div className="w-4 h-px bg-white/10" />
+                      <div className="text-center">
+                        <div className="font-mono text-lg text-foreground">{protocol.exhaleTime}s</div>
+                        <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Exhale</div>
+                      </div>
+                      {protocol.holdAfterExhale > 0 && (
+                        <>
+                          <div className="w-4 h-px bg-white/10" />
+                          <div className="text-center">
+                            <div className="font-mono text-lg text-foreground">{protocol.holdAfterExhale}s</div>
+                            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Hold</div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {protocol.scienceBrief}
+                    </p>
+                  </motion.div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Right side: Camera Biofeedback Panel */}
+        {!isComplete && (
+          <motion.div
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.2 }}
+            className="w-full lg:w-auto lg:self-center"
+          >
+            <CameraBiofeedback
+              isSessionActive={isActive}
+              isPaused={isPaused}
+              targetBpm={protocol.bpmTarget}
+              stateColor={getPhaseColor()}
+            />
+          </motion.div>
+        )}
       </div>
 
       {/* Progress bar */}
