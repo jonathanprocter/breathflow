@@ -2,6 +2,7 @@
  * CameraBiofeedback - Real-time camera-based vital signs display
  * Design: Frosted glass overlay with live vitals, waveform, and coherence indicator
  * Uses VitalLens.js rPPG for contactless breath & heart rate detection
+ * Includes camera device selector for front/back camera on mobile or specific webcam on desktop
  */
 
 import { useRef, useState, useEffect, useMemo } from "react";
@@ -19,8 +20,19 @@ import {
   Eye,
   EyeOff,
   Settings2,
+  RefreshCw,
 } from "lucide-react";
-import { useVitalLens, getStoredApiKey, setStoredApiKey, getStoredMethod, setStoredMethod } from "@/hooks/useVitalLens";
+import {
+  useVitalLens,
+  getStoredApiKey,
+  setStoredApiKey,
+  getStoredMethod,
+  setStoredMethod,
+  getStoredCamera,
+  setStoredCamera,
+  enumerateCameras,
+  type CameraDevice,
+} from "@/hooks/useVitalLens";
 
 interface CameraBiofeedbackProps {
   isSessionActive: boolean;
@@ -33,7 +45,7 @@ function MiniWaveform({ data, color, height = 40 }: { data: number[]; color: str
   if (!data || data.length < 4) return null;
 
   const width = 200;
-  const points = data.slice(-80); // Last 80 points
+  const points = data.slice(-80);
   const min = Math.min(...points);
   const max = Math.max(...points);
   const range = max - min || 1;
@@ -113,13 +125,31 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
   const [showSettings, setShowSettings] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(getStoredApiKey());
   const [methodInput, setMethodInput] = useState(getStoredMethod());
+  const [cameraInput, setCameraInput] = useState(getStoredCamera());
+  const [settingsCameras, setSettingsCameras] = useState<CameraDevice[]>([]);
+  const [isLoadingCameras, setIsLoadingCameras] = useState(false);
 
-  // Auto-start when session begins
+  // Load cameras when settings modal opens
   useEffect(() => {
-    if (isSessionActive && !vl.isConnected && !vl.isCalibrating) {
-      // Don't auto-start, let user click the camera button
+    if (showSettings) {
+      loadCameras();
     }
-  }, [isSessionActive]);
+  }, [showSettings]);
+
+  const loadCameras = async () => {
+    setIsLoadingCameras(true);
+    try {
+      const cameras = await enumerateCameras();
+      setSettingsCameras(cameras);
+      // If no camera is selected yet, default to first one
+      if (!cameraInput && cameras.length > 0) {
+        setCameraInput(cameras[0].deviceId);
+      }
+    } catch {
+      setSettingsCameras([]);
+    }
+    setIsLoadingCameras(false);
+  };
 
   // Pause/resume with session
   useEffect(() => {
@@ -140,7 +170,14 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
   const handleSaveSettings = () => {
     setStoredApiKey(apiKeyInput);
     setStoredMethod(methodInput);
+    setStoredCamera(cameraInput);
+    vl.selectCamera(cameraInput);
     setShowSettings(false);
+    // If camera is currently running, restart with new settings
+    if (vl.isConnected || vl.isCalibrating) {
+      vl.stop();
+      setTimeout(() => vl.start(cameraInput), 300);
+    }
   };
 
   const hasApiKey = !!getStoredApiKey();
@@ -157,6 +194,19 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
     }
     if (vl.isConnected) return "Monitoring active";
     return "Camera off";
+  };
+
+  // Get friendly camera name
+  const getActiveCameraName = () => {
+    const cameras = vl.availableCameras;
+    const selected = vl.selectedCameraId;
+    if (!selected || cameras.length === 0) return null;
+    const cam = cameras.find(c => c.deviceId === selected);
+    if (!cam) return null;
+    // Shorten long labels
+    const label = cam.label;
+    if (label.length > 25) return label.substring(0, 22) + "...";
+    return label;
   };
 
   // Memoize waveform data to avoid unnecessary re-renders
@@ -179,12 +229,61 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="glass-panel rounded-2xl p-6 w-full max-w-sm"
+              className="glass-panel rounded-2xl p-6 w-full max-w-sm max-h-[85vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <h3 className="font-display text-lg text-foreground mb-4">Camera Biofeedback Settings</h3>
 
               <div className="space-y-4">
+                {/* Camera Device Selector */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs text-muted-foreground uppercase tracking-wider">
+                      Camera Device
+                    </label>
+                    <button
+                      onClick={loadCameras}
+                      disabled={isLoadingCameras}
+                      className="flex items-center gap-1 text-[10px] text-calm hover:text-calm/80 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isLoadingCameras ? "animate-spin" : ""}`} />
+                      Refresh
+                    </button>
+                  </div>
+                  {isLoadingCameras ? (
+                    <div className="flex items-center gap-2 py-3 px-3 bg-white/5 rounded-lg">
+                      <Loader2 className="w-3.5 h-3.5 text-calm animate-spin" />
+                      <span className="text-xs text-muted-foreground">Detecting cameras...</span>
+                    </div>
+                  ) : settingsCameras.length > 0 ? (
+                    <select
+                      value={cameraInput}
+                      onChange={(e) => setCameraInput(e.target.value)}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-calm"
+                    >
+                      {settingsCameras.map((cam) => (
+                        <option key={cam.deviceId} value={cam.deviceId}>
+                          {cam.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="py-3 px-3 bg-white/5 rounded-lg">
+                      <p className="text-xs text-muted-foreground">
+                        No cameras detected. Click Refresh after granting camera permission.
+                      </p>
+                    </div>
+                  )}
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    {settingsCameras.length > 1
+                      ? `${settingsCameras.length} cameras found — select front, back, or external webcam`
+                      : settingsCameras.length === 1
+                      ? "1 camera detected"
+                      : "Grant camera permission to see available devices"}
+                  </p>
+                </div>
+
+                {/* Detection Method */}
                 <div>
                   <label className="text-xs text-muted-foreground uppercase tracking-wider block mb-1.5">
                     Detection Method
@@ -206,6 +305,7 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
                   </p>
                 </div>
 
+                {/* API Key */}
                 {methodInput.startsWith("vitallens") && (
                   <div>
                     <label className="text-xs text-muted-foreground uppercase tracking-wider block mb-1.5">
@@ -234,6 +334,16 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
                     </p>
                   </div>
                 )}
+
+                {/* Privacy indicator */}
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-white/3 border border-white/5">
+                  <div className={`w-2 h-2 rounded-full ${methodInput.startsWith("vitallens") ? "bg-focus" : "bg-calm"}`} />
+                  <p className="text-[10px] text-muted-foreground leading-relaxed">
+                    {methodInput.startsWith("vitallens")
+                      ? "Cloud mode: face region pixels are sent to VitalLens API for processing. No personal data or session info is transmitted."
+                      : "Local mode: all processing happens on your device. No data leaves the browser."}
+                  </p>
+                </div>
 
                 <div className="flex gap-2 pt-2">
                   <button
@@ -265,8 +375,11 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${vl.isConnected ? "bg-calm animate-pulse" : vl.isCalibrating ? "bg-focus animate-pulse" : "bg-muted-foreground/30"}`} />
             <span className="text-xs font-medium text-foreground">Camera Biofeedback</span>
-            {isUsingLocal && !hasApiKey && (
-              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-focus/20 text-focus">LOCAL</span>
+            {isUsingLocal && (
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-calm/15 text-calm">LOCAL</span>
+            )}
+            {!isUsingLocal && hasApiKey && (
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-focus/15 text-focus">CLOUD</span>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -351,6 +464,11 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
                       <p className="text-[10px] text-muted-foreground/50 mt-1">
                         {hasApiKey ? "VitalLens Cloud ready — full HR, RR & HRV" : "Tap settings to configure detection method"}
                       </p>
+                      {getActiveCameraName() && (
+                        <p className="text-[10px] text-muted-foreground/40">
+                          Using: {getActiveCameraName()}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -359,7 +477,6 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
               {/* Calibrating state */}
               {vl.isCalibrating && !vl.isConnected && (
                 <div className="px-4 py-6">
-                  {/* Video preview during calibration */}
                   <div className="relative rounded-xl overflow-hidden mb-3 bg-black/40 aspect-video">
                     <video
                       ref={videoRef}

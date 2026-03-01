@@ -2,6 +2,7 @@
  * useVitalLens - React hook for camera-based rPPG vital signs detection
  * Integrates VitalLens.js for real-time heart rate, respiratory rate, and HRV
  * from facial video using remote photoplethysmography (rPPG)
+ * Includes camera device enumeration and selection
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,6 +18,11 @@ export interface VitalSigns {
   respiratoryWaveform: number[];
 }
 
+export interface CameraDevice {
+  deviceId: string;
+  label: string;
+}
+
 export interface VitalLensState {
   isConnected: boolean;
   isCalibrating: boolean;
@@ -24,6 +30,8 @@ export interface VitalLensState {
   error: string | null;
   vitals: VitalSigns;
   elapsedSeconds: number;
+  availableCameras: CameraDevice[];
+  selectedCameraId: string;
 }
 
 const DEFAULT_VITALS: VitalSigns = {
@@ -39,6 +47,7 @@ const DEFAULT_VITALS: VitalSigns = {
 
 const API_KEY_STORAGE = "breathflow_vitallens_api_key";
 const METHOD_STORAGE = "breathflow_vitallens_method";
+const CAMERA_STORAGE = "breathflow_selected_camera";
 
 // Pre-configured VitalLens API key for full cloud-based rPPG detection
 const DEFAULT_API_KEY = "EfZT1OFpEcoyyS0SuNRf5sVkxNgzRCR3mBBEmsK3";
@@ -59,6 +68,39 @@ export function setStoredMethod(method: string): void {
   localStorage.setItem(METHOD_STORAGE, method);
 }
 
+export function getStoredCamera(): string {
+  return localStorage.getItem(CAMERA_STORAGE) || "";
+}
+
+export function setStoredCamera(deviceId: string): void {
+  localStorage.setItem(CAMERA_STORAGE, deviceId);
+}
+
+/**
+ * Enumerate available video input devices.
+ * Requires a brief getUserMedia call first to trigger permission prompt,
+ * then enumerates devices with their labels.
+ */
+export async function enumerateCameras(): Promise<CameraDevice[]> {
+  try {
+    // Request temporary access to trigger permission prompt (needed for labels)
+    const tempStream = await navigator.mediaDevices.getUserMedia({ video: true });
+    tempStream.getTracks().forEach(t => t.stop());
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cameras = devices
+      .filter(d => d.kind === "videoinput")
+      .map((d, index) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Camera ${index + 1}`,
+      }));
+
+    return cameras;
+  } catch {
+    return [];
+  }
+}
+
 export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>) {
   const [state, setState] = useState<VitalLensState>({
     isConnected: false,
@@ -67,6 +109,8 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
     error: null,
     vitals: DEFAULT_VITALS,
     elapsedSeconds: 0,
+    availableCameras: [],
+    selectedCameraId: getStoredCamera(),
   });
 
   const vlRef = useRef<any>(null);
@@ -74,7 +118,27 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
 
-  const start = useCallback(async () => {
+  // Enumerate cameras on mount
+  const refreshCameras = useCallback(async () => {
+    const cameras = await enumerateCameras();
+    setState(prev => {
+      // If no camera is selected yet, or the stored camera is no longer available,
+      // default to the first camera (usually front-facing on mobile)
+      let selectedId = prev.selectedCameraId;
+      if (!selectedId || !cameras.find(c => c.deviceId === selectedId)) {
+        selectedId = cameras.length > 0 ? cameras[0].deviceId : "";
+      }
+      return { ...prev, availableCameras: cameras, selectedCameraId: selectedId };
+    });
+    return cameras;
+  }, []);
+
+  const selectCamera = useCallback((deviceId: string) => {
+    setStoredCamera(deviceId);
+    setState(prev => ({ ...prev, selectedCameraId: deviceId }));
+  }, []);
+
+  const start = useCallback(async (cameraDeviceId?: string) => {
     const apiKey = getStoredApiKey();
     const method = getStoredMethod();
 
@@ -111,16 +175,37 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
       const vl = new VitalLens(options);
       vlRef.current = vl;
 
+      // Determine which camera to use
+      const targetCameraId = cameraDeviceId || state.selectedCameraId;
+      const videoConstraints: MediaTrackConstraints = {
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 30 },
+      };
+
+      if (targetCameraId) {
+        // Use the specific device ID
+        videoConstraints.deviceId = { exact: targetCameraId };
+      } else {
+        // Fallback to front-facing camera
+        videoConstraints.facingMode = "user";
+      }
+
       // Get camera stream
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "user",
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          frameRate: { ideal: 30 },
-        },
+        video: videoConstraints,
       });
       streamRef.current = stream;
+
+      // Update the selected camera to match what we actually got
+      const activeTrack = stream.getVideoTracks()[0];
+      if (activeTrack) {
+        const settings = activeTrack.getSettings();
+        if (settings.deviceId) {
+          setStoredCamera(settings.deviceId);
+          setState(prev => ({ ...prev, selectedCameraId: settings.deviceId! }));
+        }
+      }
 
       // Attach video element
       if (videoRef.current) {
@@ -185,12 +270,14 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
         errorMsg = "Camera access denied. Please allow camera permissions.";
       } else if (err.name === "NotFoundError") {
         errorMsg = "No camera found on this device.";
+      } else if (err.name === "OverconstrainedError") {
+        errorMsg = "Selected camera is not available. Try a different camera.";
       } else if (err.message) {
         errorMsg = err.message;
       }
       setState(prev => ({ ...prev, isCalibrating: false, error: errorMsg }));
     }
-  }, [videoRef]);
+  }, [videoRef, state.selectedCameraId]);
 
   const stop = useCallback(() => {
     if (vlRef.current) {
@@ -211,14 +298,15 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setState({
+    setState(prev => ({
+      ...prev,
       isConnected: false,
       isCalibrating: false,
       faceDetected: false,
       error: null,
       vitals: DEFAULT_VITALS,
       elapsedSeconds: 0,
-    });
+    }));
   }, [videoRef]);
 
   const pause = useCallback(() => {
@@ -251,5 +339,5 @@ export function useVitalLens(videoRef: React.RefObject<HTMLVideoElement | null>)
     };
   }, []);
 
-  return { ...state, start, stop, pause, resume };
+  return { ...state, start, stop, pause, resume, refreshCameras, selectCamera };
 }
