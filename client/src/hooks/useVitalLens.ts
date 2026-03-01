@@ -40,8 +40,11 @@ const DEFAULT_VITALS: VitalSigns = {
 const API_KEY_STORAGE = "breathflow_vitallens_api_key";
 const METHOD_STORAGE = "breathflow_vitallens_method";
 
+// Pre-configured VitalLens API key for full cloud-based rPPG detection
+const DEFAULT_API_KEY = "EfZT1OFpEcoyyS0SuNRf5sVkxNgzRCR3mBBEmsK3";
+
 export function getStoredApiKey(): string {
-  return localStorage.getItem(API_KEY_STORAGE) || "";
+  return localStorage.getItem(API_KEY_STORAGE) || DEFAULT_API_KEY;
 }
 
 export function setStoredApiKey(key: string): void {

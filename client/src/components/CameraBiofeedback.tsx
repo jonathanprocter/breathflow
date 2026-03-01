@@ -219,16 +219,18 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
                       className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-calm"
                     />
                     <p className="text-[10px] text-muted-foreground mt-1">
-                      Get a free key at{" "}
-                      <a
-                        href="https://www.rouast.com/api/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-calm underline"
-                      >
-                        rouast.com/api
-                      </a>{" "}
-                      — free tier includes ~40 scans/month.
+                      {apiKeyInput ? "API key configured" : "Get a free key at "}
+                      {!apiKeyInput && (
+                        <a
+                          href="https://www.rouast.com/api/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-calm underline"
+                        >
+                          rouast.com/api
+                        </a>
+                      )}
+                      {!apiKeyInput && " — free tier includes ~40 scans/month."}
                     </p>
                   </div>
                 )}
@@ -346,14 +348,9 @@ export default function CameraBiofeedback({ isSessionActive, isPaused, targetBpm
                         <Camera className="w-3.5 h-3.5" />
                         Start Camera
                       </button>
-                      {!hasApiKey && !isUsingLocal && (
-                        <button
-                          onClick={() => setShowSettings(true)}
-                          className="text-[10px] text-muted-foreground underline"
-                        >
-                          Configure API key or use free local mode
-                        </button>
-                      )}
+                      <p className="text-[10px] text-muted-foreground/50 mt-1">
+                        {hasApiKey ? "VitalLens Cloud ready — full HR, RR & HRV" : "Tap settings to configure detection method"}
+                      </p>
                     </div>
                   )}
                 </div>
