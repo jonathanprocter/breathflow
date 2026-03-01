@@ -49,16 +49,17 @@ export default function Home() {
   ];
 
   return (
-    <div className="min-h-screen pb-24 lg:pt-16 lg:pb-8">
+    <div className="pb-24 lg:pt-16 lg:pb-8">
       <Navigation />
 
       {/* Hero Section */}
-      <section className="relative overflow-hidden">
+      <section className="relative overflow-hidden" style={{ minHeight: "420px" }}>
         <div className="absolute inset-0">
           <img
             src={HERO_IMG}
             alt=""
             className="w-full h-full object-cover opacity-40"
+            loading="eager"
           />
           <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-background/60 to-background" />
         </div>
